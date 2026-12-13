@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ThreeStation</title>
+<meta name="claude:search" content="A browser shell for playing Nintendo 3DS games from your own files: dual-screen layout, keyboard and gamepad input, touch on the bottom screen, picture filters, save states. Needs a WebAssembly 3DS core in ./core to run games; includes a demo mode. Similar to TabStationToo.">
+<style>
+:root{--bg:#0e1626;--shell:#1b2a48;--shell2:#25375c;--bezel:#05080f;--ink:#e8eefb;--dim:#8fa0c4;--acc:#3fd0e0;--led:#ffb347;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 "Avenir Next","Segoe UI Variable",system-ui,sans-serif}
+body{padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom);display:flex;flex-direction:column;align-items:center}
+h1{font-size:1.9rem;margin:28px 0 4px;letter-spacing:-.02em}
+p.lead{margin:0 0 20px;color:var(--dim);max-width:60ch;text-align:center}
+/* clamshell */
+.console{perspective:1600px;width:min(94vw,520px);margin:8px 0 20px}
+.lid,.base{background:linear-gradient(160deg,var(--shell2),var(--shell));border-radius:var(--r);padding:14px;box-shadow:0 12px 30px #0008, inset 0 1px #fff2}
+.lid{transform-origin:bottom center;transform:rotateX(-84deg);animation:open 1.4s .25s cubic-bezier(.2,.8,.2,1) forwards;margin-bottom:6px}
+.hinge{height:10px;margin:0 8%;background:linear-gradient(#0b1220,#31456f,#0b1220);border-radius:6px}
+.base{margin-top:6px}
+@keyframes open{to{transform:rotateX(0)}}
+canvas{display:block;width:100%;background:#000;border-radius:4px;image-rendering:auto}
+.screen{background:var(--bezel);padding:8px;border-radius:8px}
+.screen.bottom{width:80%;margin:0 auto;touch-action:none}
+.crisp canvas{image-rendering:pixelated}
+.crt .screen{position:relative}
+.crt .screen::after{content:"";position:absolute;inset:8px;pointer-events:none;border-radius:4px;background:repeating-linear-gradient(transparent 0 2px,#0005 2px 3px);box-shadow:inset 0 0 40px #0009}
+.led{position:absolute;right:22px;top:20px;width:8px;height:8px;border-radius:50%;background:#444}
+.running .led{background:var(--led);box-shadow:0 0 10px var(--led);animation:pulse 2.4s infinite}
+@keyframes pulse{50%{opacity:.45}}
+.lid{position:relative}
+/* layouts */
+.side{width:min(96vw,1000px)}
+.side .console-inner{display:flex;gap:14px;align-items:flex-start}
+.side .lid,.side .base{flex:1;margin:0}
+.side .screen.bottom{width:100%}.side .hinge{display:none}
+/* panels */
+.panel{width:min(94vw,520px);background:#13203a;border-radius:var(--r);padding:16px;margin-bottom:14px}
+.drop{border:2px dashed #3a4f7e;border-radius:var(--r);padding:26px;text-align:center;cursor:pointer;transition:.2s}
+.drop.over,.drop:focus-visible{border-color:var(--acc);background:#3fd0e015;outline:0}
+.drop b{display:block;font-size:1.1rem}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button,select{background:var(--shell2);color:var(--ink);border:0;border-radius:10px;padding:8px 12px;font:inherit;cursor:pointer}
+button:hover{background:#31477a}button:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+button.go{background:var(--acc);color:#04222a;font-weight:600}
+label{color:var(--dim);font-size:.9rem}
+input[type=range]{accent-color:var(--acc)}
+.status{font-variant-numeric:tabular-nums;color:var(--dim);font-size:.9rem}
+.note{color:var(--dim);font-size:.85rem;margin:6px 0 0}
+.warn{color:var(--led)}
+details{margin-top:10px}summary{cursor:pointer;color:var(--acc)}
+kbd{background:#0006;border-radius:5px;padding:0 5px}
+@media(prefers-reduced-motion:reduce){.lid{animation:none;transform:none}.running .led{animation:none}}
+</style>
+</head>
+<body>
+<h1>ThreeStation</h1>
+<p class="lead">Play 3DS games you own, in this tab. Your files stay in your browser.</p>
+
+<div class="console" id="console">
+  <div id="shell">
+    <div class="console-inner">
+      <div class="lid"><i class="led"></i>
+        <div class="screen"><canvas id="top" width="400" height="240"></canvas></div>
+      </div>
+      <div class="hinge"></div>
+      <div class="base">
+        <div class="screen bottom"><canvas id="bottom" width="320" height="240"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="setup">
+  <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a game file">
+    <b>Drop a game here</b>
+    <span class="note">.3ds, .cci, .cxi, .cia or .3dsx, or choose a file</span>
+  </div>
+  <input type="file" id="file" accept=".3ds,.cci,.cxi,.cia,.3dsx" hidden>
+  <div class="row"><span class="status" id="coreStatus">Looking for a 3DS core…</span></div>
+  <div class="row"><button id="demo">Try demo mode</button><button id="stop" disabled>Stop</button></div>
+  <details><summary>Keys, system files</summary>
+    <div class="row"><button id="keysBtn">Add aes_keys.txt (optional)</button><span class="note" id="keysState">None added.</span></div>
+    <input type="file" id="keys" hidden>
+    <p class="note">Encrypted dumps need keys from your own console. Decrypted dumps don't.</p>
+  </details>
+</div>
+
+<div class="panel">
+  <div class="row"><label>Layout
+    <select id="layout"><option value="stack">Stacked</option><option value="side">Side by side</option></select></label>
+    <label>Picture
+    <select id="picture"><option value="">Smooth</option><option value="crisp">Crisp</option><option value="crt">CRT</option></select></label>
+    <label>Resolution
+    <select id="res"><option>1</option><option>2</option><option>3</option></select>×</label></div>
+  <div class="row"><label>Volume <input type="range" id="vol" min="0" max="100" value="100"></label>
+    <button id="mute">Mute (M)</button><button id="full">Fullscreen (F)</button></div>
+  <div class="row"><button id="save" disabled>Save state (F1)</button><button id="load" disabled>Load state (F2)</button>
+    <span class="status" id="fps">Not started yet</span></div>
+  <details><summary>Controls</summary>
+    <p class="note">D-pad <kbd>↑↓←→</kbd> · Circle Pad <kbd>WASD</kbd> · A <kbd>K</kbd> B <kbd>J</kbd> X <kbd>I</kbd> Y <kbd>U</kbd> · L <kbd>Q</kbd> R <kbd>E</kbd> · ZL <kbd>1</kbd> ZR <kbd>3</kbd> · Start <kbd>Enter</kbd> Select <kbd>Backspace</kbd>. Click or touch the bottom screen. Gamepads work automatically.</p>
+  </details>
+  <p class="note" id="iso"></p>
+</div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const top_=$("top"),bot=$("bottom"),tc=top_.getContext("2d"),bc=bot.getContext("2d");
+const settings={layout:"stack",picture:"",res:"1",vol:100,muted:false};
+try{Object.assign(settings,JSON.parse(localStorage.getItem("3s")||"{}"))}catch(e){}
+const persist=()=>{try{localStorage.setItem("3s",JSON.stringify(settings))}catch(e){}};
+
+/* ---- cross-origin isolation (needed for threads in a WASM core) ---- */
+if("serviceWorker" in navigator && !crossOriginIsolated){
+  navigator.serviceWorker.register("sw.js").then(r=>{
+    if(!sessionStorage.getItem("coi")){sessionStorage.setItem("coi","1");r.addEventListener("updatefound",()=>{});setTimeout(()=>location.reload(),600)}
+  }).catch(()=>{});
+}
+$("iso").textContent=crossOriginIsolated?"Threads available.":"Threads unavailable here; a threaded core won't start.";
+
+/* ---- core contract ----
+ A core is an ES module at ./core/core.js whose default export is:
+ { async init({top,bottom,audio,keys,scale}), async loadRom(file), setInput({buttons,cx,cy}),
+   setTouch(x,y,down), async saveState(), async loadState(blob), setScale(n), stop() }
+ The core draws to the two canvases (400x240 and 320x240) and plays sound through `audio` (an AudioContext). */
+let core=null,running=false,demoRaf=0,keysFile=null,audio=null,gain=null;
+async function findCore(){
+  try{const m=await import("./core/core.js");core=m.default;$("coreStatus").textContent="Core ready.";}
+  catch(e){core=null;$("coreStatus").innerHTML='<span class="warn">No core found in ./core.</span> Demo mode still works; see the README.'}
+}
+function ensureAudio(){
+  if(audio)return;audio=new AudioContext();gain=audio.createGain();gain.connect(audio.destination);applyVol();
+}
+function applyVol(){if(gain)gain.gain.value=settings.muted?0:settings.vol/100}
+
+/* ---- input ---- */
+const input={buttons:{},cx:0,cy:0};
+const KEYS={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right",KeyK:"a",KeyJ:"b",KeyI:"x",KeyU:"y",KeyQ:"l",KeyE:"r",Digit1:"zl",Digit3:"zr",Enter:"start",Backspace:"select"};
+const held=new Set();
+function axes(){input.cx=(held.has("KeyD")?1:0)-(held.has("KeyA")?1:0);input.cy=(held.has("KeyS")?1:0)-(held.has("KeyW")?1:0)}
+addEventListener("keydown",e=>{
+  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  if(e.code==="KeyM")$("mute").click();else if(e.code==="KeyF")$("full").click();
+  else if(e.code==="F1"){e.preventDefault();$("save").click()}else if(e.code==="F2"){e.preventDefault();$("load").click()}
+  if(KEYS[e.code]){input.buttons[KEYS[e.code]]=true;e.preventDefault()}
+  if("WASD".includes(e.key.toUpperCase())&&e.key.length===1){held.add(e.code);axes()}
+});
+addEventListener("keyup",e=>{
+  if(KEYS[e.code])input.buttons[KEYS[e.code]]=false;
+  if(held.delete(e.code))axes();
+});
+const PAD=[["b",0],["a",1],["y",2],["x",3],["l",4],["r",5],["zl",6],["zr",7],["select",8],["start",9],["up",12],["down",13],["left",14],["right",15]];
+function pollPad(){
+  const p=[...(navigator.getGamepads?.()||[])].find(Boolean);if(!p)return;
+  for(const[n,i]of PAD)if(p.buttons[i]?.pressed)input.buttons[n]=true;else if(p.buttons[i]&&!held.has(n))input.buttons[n]=input.buttons[n]&&!!KEYSHELD(n);
+  const dz=v=>Math.abs(v)>.15?v:0;if(!held.size){input.cx=dz(p.axes[0]);input.cy=dz(p.axes[1])}
+}
+function KEYSHELD(n){return Object.keys(KEYS).some(k=>KEYS[k]===n&&downKeys.has(k))}
+const downKeys=new Set();addEventListener("keydown",e=>downKeys.add(e.code));addEventListener("keyup",e=>downKeys.delete(e.code));
+let touch={x:0,y:0,down:false};
+function tpos(e){const r=bot.getBoundingClientRect();touch.x=Math.round((e.clientX-r.left)/r.width*320);touch.y=Math.round((e.clientY-r.top)/r.height*240)}
+bot.addEventListener("pointerdown",e=>{bot.setPointerCapture(e.pointerId);touch.down=true;tpos(e);core?.setTouch(touch.x,touch.y,true)});
+bot.addEventListener("pointermove",e=>{if(touch.down){tpos(e);core?.setTouch(touch.x,touch.y,true)}});
+bot.addEventListener("pointerup",()=>{touch.down=false;core?.setTouch(0,0,false)});
+
+/* ---- run loop: feeds input, shows FPS ---- */
+let frames=0,last=performance.now();
+function loop(){
+  if(!running)return;pollPad();core?.setInput?.({buttons:input.buttons,cx:input.cx,cy:input.cy});
+  frames++;const n=performance.now();
+  if(n-last>=1000){$("fps").textContent=`${Math.round(frames*1000/(n-last))} FPS`+(core?"":" · demo");frames=0;last=n}
+  requestAnimationFrame(loop);
+}
+function setRunning(v){running=v;$("console").classList.toggle("running",v);document.body.classList.toggle("running",v);
+  $("stop").disabled=!v;$("save").disabled=$("load").disabled=!(v&&core);if(v){last=performance.now();frames=0;loop()}}
+
+/* ---- demo mode (no core needed): tests layout, input, touch ---- */
+function demo(){
+  cancelAnimationFrame(demoRaf);setRunning(true);
+  const t0=performance.now();
+  const draw=()=>{if(!running||core&&!demoRaf)return;
+    const t=(performance.now()-t0)/1000;
+    tc.fillStyle="#0b1630";tc.fillRect(0,0,400,240);
+    for(let i=0;i<12;i++){tc.fillStyle=`hsl(${190+i*8},70%,${40+8*Math.sin(t+i)}%)`;
+      tc.fillRect(20+i*30,120+Math.sin(t*2+i)*70,22,50)}
+    tc.fillStyle="#e8eefb";tc.font="20px system-ui";tc.fillText("Demo mode · top screen 400×240",30,40);
+    bc.fillStyle="#13203a";bc.fillRect(0,0,320,240);bc.fillStyle="#e8eefb";bc.font="16px system-ui";
+    bc.fillText("Bottom screen 320×240",70,30);
+    const b=Object.keys(input.buttons).filter(k=>input.buttons[k]).join(" ")||"none";
+    bc.fillText("Buttons: "+b,20,70);bc.fillText(`Circle pad: ${input.cx.toFixed(1)}, ${input.cy.toFixed(1)}`,20,95);
+    if(touch.down){bc.fillStyle="#3fd0e0";bc.beginPath();bc.arc(touch.x,touch.y,14,0,7);bc.fill()}
+    demoRaf=requestAnimationFrame(draw)};
+  demoRaf=1;draw();
+}
+$("demo").onclick=()=>{core=null;demo()};
+
+/* ---- game loading ---- */
+async function start(file){
+  if(!core){await findCore()}
+  if(!core){$("coreStatus").innerHTML='<span class="warn">Can\'t start a game: no core in ./core.</span> Try demo mode, or add a core (see README).';return}
+  cancelAnimationFrame(demoRaf);demoRaf=0;ensureAudio();await audio.resume();
+  try{
+    $("fps").textContent="Starting…";
+    await core.init({top:top_,bottom:bot,audio,gain,keys:keysFile,scale:+settings.res});
+    await core.loadRom(file);setRunning(true);
+  }catch(e){$("coreStatus").innerHTML='<span class="warn">Core error: '+String(e.message||e).replace(/</g,"&lt;")+"</span>";setRunning(false)}
+}
+const drop=$("drop"),file=$("file");
+drop.onclick=()=>file.click();drop.onkeydown=e=>{if(e.key==="Enter"||e.key===" ")file.click()};
+file.onchange=()=>file.files[0]&&start(file.files[0]);
+["dragenter","dragover"].forEach(v=>drop.addEventListener(v,e=>{e.preventDefault();drop.classList.add("over")}));
+["dragleave","drop"].forEach(v=>drop.addEventListener(v,e=>{e.preventDefault();drop.classList.remove("over")}));
+drop.addEventListener("drop",e=>e.dataTransfer.files[0]&&start(e.dataTransfer.files[0]));
+$("keysBtn").onclick=()=>$("keys").click();
+$("keys").onchange=e=>{keysFile=e.target.files[0]||null;$("keysState").textContent=keysFile?keysFile.name+" added (stays in this tab).":"None added."};
+$("stop").onclick=()=>{cancelAnimationFrame(demoRaf);demoRaf=0;core?.stop?.();setRunning(false);$("fps").textContent="Stopped";
+  for(const c of[tc,bc]){c.fillStyle="#000";c.fillRect(0,0,400,240)}};
+
+/* ---- settings ---- */
+function applyLayout(){$("console").classList.toggle("side",settings.layout==="side");
+  $("console").classList.remove("crisp","crt");if(settings.picture)$("console").classList.add(settings.picture)}
+$("layout").value=settings.layout;$("picture").value=settings.picture;$("res").value=settings.res;$("vol").value=settings.vol;
+$("layout").onchange=e=>{settings.layout=e.target.value;applyLayout();persist()};
+$("picture").onchange=e=>{settings.picture=e.target.value;applyLayout();persist()};
+$("res").onchange=e=>{settings.res=e.target.value;core?.setScale?.(+e.target.value);persist()};
+$("vol").oninput=e=>{settings.vol=+e.target.value;applyVol();persist()};
+$("mute").onclick=()=>{settings.muted=!settings.muted;$("mute").textContent=settings.muted?"Unmute (M)":"Mute (M)";applyVol();persist()};
+$("full").onclick=()=>document.fullscreenElement?document.exitFullscreen():$("console").requestFullscreen?.();
+$("save").onclick=async()=>{const b=await core?.saveState?.();if(b){const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="state.3sstate";a.click();URL.revokeObjectURL(a.href)}};
+$("load").onclick=()=>{const i=document.createElement("input");i.type="file";i.onchange=()=>i.files[0]&&core?.loadState?.(i.files[0]);i.click()};
+applyLayout();findCore();
+</script>
+</body>
+</html>
