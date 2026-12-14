@@ -1,11 +1,21 @@
-# Compression Libraries
+# EmulatorJS Cores
 
-<!-- ## Extract7z.js
+This package contains the stable cores for EmulatorJS.
 
-## Extractzip.js -->
+Lean more about EmulatorJS at https://emulatorjs.org
 
-## Libunrar.js
+Cores are build using this repository:
+https://github.com/EmulatorJS/build
 
-Emscripten port of RARLab's open-source unrar library
+## How to install
 
-Source: https://github.com/tnikolai2/libunrar-js
+To install all cores, run the following command:
+
+```bash
+npm install @emulatorjs/cores
+```
+To install a specific core, run the following command:
+
+```bash
+npm install @emulatorjs/core-<core-name>
+```
